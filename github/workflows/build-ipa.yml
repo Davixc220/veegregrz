@@ -1,0 +1,71 @@
+name: Build Liquid Glass Lab IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - 'LiquidGlassLab/**'
+      - '.github/workflows/build-ipa.yml'
+
+permissions:
+  contents: read
+
+env:
+  SCHEME: LiquidGlassLab
+  PROJECT: LiquidGlassLab.xcodeproj
+  BUNDLE_ID: dev.liquidglasslab.app
+
+jobs:
+  build-ipa:
+    name: Build unsigned device IPA
+    runs-on: macos-15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '16.4'
+
+      - name: Report toolchain
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Build app for iOS device (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project "$PROJECT" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' \
+            build | tee "$RUNNER_TEMP/xcodebuild.log"
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/LiquidGlassLab.app"
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist" | grep -Fx "$BUNDLE_ID"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          ditto "$APP" "$RUNNER_TEMP/ipa/Payload/LiquidGlassLab.app"
+          (cd "$RUNNER_TEMP/ipa" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/LiquidGlassLab-unsigned.ipa" Payload)
+          file "$GITHUB_WORKSPACE/LiquidGlassLab-unsigned.ipa"
+          shasum -a 256 "$GITHUB_WORKSPACE/LiquidGlassLab-unsigned.ipa"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiquidGlassLab-unsigned-ipa
+          path: LiquidGlassLab-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
